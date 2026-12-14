@@ -1,10 +1,13 @@
-
-name: Build Android APK
+name: Build Sonora Release APK
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -30,15 +33,37 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK
+      - name: Prepare Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > project/my-upload-key.jks
+            echo "STORE_PASSWORD=$STORE_PASSWORD" >> $GITHUB_ENV
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> $GITHUB_ENV
+          else
+            keytool -genkey -v -keystore project/my-upload-key.jks \
+              -keyalg RSA -keysize 2048 -validity 10000 -alias upload \
+              -storepass sonora1234 -keypass sonora1234 \
+              -dname "CN=Sonora, OU=App, O=MiladFathy, L=Sanandaj, S=Kurdistan, C=IR"
+            echo "STORE_PASSWORD=sonora1234" >> $GITHUB_ENV
+            echo "KEY_PASSWORD=sonora1234" >> $GITHUB_ENV
+          fi
+
+      - name: Build Release APK
         working-directory: project
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/project/my-upload-key.jks
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
-      - name: Upload APK
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-apk
-          path: project/app/build/outputs/apk/debug/app-debug.apk
+          name: Sonora-release-apk
+          path: project/app/build/outputs/apk/release/*.apk
+          retention-days: 5
           if-no-files-found: error
